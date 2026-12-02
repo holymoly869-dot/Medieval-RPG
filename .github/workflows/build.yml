@@ -34,8 +34,36 @@ jobs:
             exit 1
           fi
           echo "Game folder: $GAME_DIR"
+          echo "GAME_DIR=$GAME_DIR" >> "$GITHUB_ENV"
           sed -i "s#^source.dir = .*#source.dir = $GAME_DIR#" buildozer.spec
           grep -n "^source.dir" buildozer.spec
+
+      - name: Apply logo.png and loading_screen.png (if present)
+        shell: bash
+        run: |
+          # Looks in the repo root first, then inside the game folder.
+          pick() {
+            for d in . "$GAME_DIR"; do
+              if [ -f "$d/$1" ]; then echo "$d/$1"; return 0; fi
+            done
+            return 0
+          }
+          LOGO=$(pick logo.png)
+          LOAD=$(pick loading_screen.png)
+          sed -i '/^icon.filename/d;/^presplash.filename/d' buildozer.spec
+          if [ -n "$LOGO" ]; then
+            sed -i "/^\[app\]/a icon.filename = $LOGO" buildozer.spec
+            echo "Using logo: $LOGO"
+          else
+            echo "No logo.png found - using the default icon"
+          fi
+          if [ -n "$LOAD" ]; then
+            sed -i "/^\[app\]/a presplash.filename = $LOAD" buildozer.spec
+            echo "Using loading screen: $LOAD"
+          else
+            echo "No loading_screen.png found - using the default loading screen"
+          fi
+          grep -n "^icon.filename\|^presplash.filename" buildozer.spec || true
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -127,6 +155,15 @@ jobs:
               fi
             done
           fi
+
+          # Loading screen: fill the whole screen and crop the edges
+          # (instead of shrinking the image to fit inside the screen).
+          for J in $(find "$HOME/.buildozer/android/platform/python-for-android" -name PythonActivity.java -path "*sdl2*" 2>/dev/null); do
+            echo "--- $J:" | tee -a build.log
+            grep -n "setScaleType" "$J" | tee -a build.log || echo "no setScaleType line found" | tee -a build.log
+            sed -i -E '/setScaleType/ s/ImageView\.ScaleType\.[A-Z_]+/ImageView.ScaleType.CENTER_CROP/' "$J"
+            grep -n "setScaleType" "$J" | tee -a build.log || true
+          done
 
           # Pass 2: resumes the build, now that Cython is available
           buildozer -v android debug 2>&1 | tee -a build.log
